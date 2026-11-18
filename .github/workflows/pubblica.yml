@@ -4,6 +4,11 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch:
+    inputs:
+      prova_storia:
+        description: "Nome file di una storia in ig-coda da provare senza pubblicarla"
+        required: false
+        default: ""
 
 concurrency:
   group: pubblica
@@ -22,3 +27,4 @@ jobs:
           FB_PAGE_TOKEN: ${{ secrets.FB_PAGE_TOKEN }}
           FB_PAGE_ID: ${{ secrets.FB_PAGE_ID }}
           GH_TOKEN: ${{ secrets.GH_PAT }}
+          PROVA_STORIA: ${{ inputs.prova_storia }}

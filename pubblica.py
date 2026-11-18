@@ -1,7 +1,7 @@
 """Gira su GitHub Actions ogni 5 minuti.
 
 Legge la coda privata (repo ig-coda, file coda.json) e pubblica su Instagram
-i reel il cui orario è passato. Il video sta come release asset privato in
+i reel, i caroselli e le storie il cui orario è passato. Il video sta come release asset privato in
 ig-coda; per i pochi minuti della pubblicazione viene copiato con un nome
 casuale nella release "tmp" di questo repo (Instagram vuole un link pubblico)
 e poi cancellato.
@@ -63,6 +63,17 @@ def fb(method, path, params=None, url=None, headers=None, data=None):
 def pubblica_fb(p, urls):
     """Pubblica sulla Pagina Facebook lo stesso contenuto (URL temporanei già online)."""
     caption = p.get("caption", "")
+    if p.get("tipo") == "storia":
+        if urls[0].split("?")[0].lower().endswith(".mp4"):
+            vid = fb("POST", f"{FB_PAGE}/video_stories", {"upload_phase": "start"})["video_id"]
+            fb("POST", None, url=f"https://rupload.facebook.com/video-upload/{V}/{vid}", data=b"",
+               headers={"Authorization": f"OAuth {FB_TOKEN}", "file_url": urls[0]})
+            r = fb("POST", f"{FB_PAGE}/video_stories", {"upload_phase": "finish", "video_id": vid})
+        else:
+            foto = fb("POST", f"{FB_PAGE}/photos", {"url": urls[0], "published": "false"})["id"]
+            r = fb("POST", f"{FB_PAGE}/photo_stories", {"photo_id": foto})
+        sid = r.get("post_id") or r.get("id") or ""
+        return sid, f"https://www.facebook.com/{sid}" if sid else ""
     if p.get("tipo") == "carosello":
         foto = [fb("POST", f"{FB_PAGE}/photos", {"url": u, "published": "false"})["id"] for u in urls]
         params = {"message": caption}
@@ -153,6 +164,11 @@ def pubblica(p):
                 figli.append(cid)
             cid = ig("POST", f"{IG_USER}/media", {"media_type": "CAROUSEL", "children": ",".join(figli),
                                                   "caption": p.get("caption", "")})["id"]
+        elif p.get("tipo") == "storia":
+            url = metti_online(scarica(p["file"]), nomi_tmp)
+            urls.append(url)
+            campo = "video_url" if p["file"].lower().endswith(".mp4") else "image_url"
+            cid = ig("POST", f"{IG_USER}/media", {"media_type": "STORIES", campo: url})["id"]
         else:
             url = metti_online(scarica(p["file"]), nomi_tmp)
             urls.append(url)
@@ -167,7 +183,10 @@ def pubblica(p):
             cid = ig("POST", f"{IG_USER}/media", params)["id"]
         aspetta(cid)
         media = ig("POST", f"{IG_USER}/media_publish", {"creation_id": cid})["id"]
-        link_post = ig("GET", media, {"fields": "permalink"}).get("permalink", "")
+        try:
+            link_post = ig("GET", media, {"fields": "permalink"}).get("permalink", "")
+        except Exception:
+            link_post = ""
         if FB_TOKEN and FB_PAGE:
             try:  # Facebook non deve mai bloccare Instagram
                 fb_id, fb_link = pubblica_fb(p, urls)
@@ -191,7 +210,26 @@ def pubblica(p):
     return media, link_post, fb_esito
 
 
+def prova_storia(nome):
+    """Prova a vuoto: prepara la storia su Instagram (e la foto su Facebook) SENZA pubblicarla."""
+    nomi_tmp = []
+    try:
+        url = metti_online(scarica(nome), nomi_tmp)
+        cid = ig("POST", f"{IG_USER}/media", {"media_type": "STORIES", "image_url": url})["id"]
+        aspetta(cid, 3)
+        print("Instagram: storia accettata (non pubblicata)")
+        if FB_TOKEN and FB_PAGE:
+            fb("POST", f"{FB_PAGE}/photos", {"url": url, "published": "false"})
+            print("Facebook: foto accettata (non pubblicata)")
+    finally:
+        for n in nomi_tmp:
+            subprocess.run(["gh", "release", "delete-asset", "tmp", n, "-R", PUB_REPO, "-y"], capture_output=True)
+
+
 def main():
+    if os.environ.get("PROVA_STORIA"):
+        prova_storia(os.environ["PROVA_STORIA"])
+        return
     coda, _ = leggi_coda()
     adesso = datetime.now(timezone.utc)
     da_fare = [p for p in coda if p.get("stato") == "in coda"
